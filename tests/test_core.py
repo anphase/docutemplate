@@ -715,6 +715,7 @@ def test_template_cannot_widen_the_data_to_name_an_image_file(tmp_path, template
     assert data["allowed"] == []
     assert data["nested"] == {}
 
+
 def test_fill_many_refuses_image_paths_missing_from_a_row(tmp_path):
     image = tmp_path / "stamp.png"
     image.write_bytes(png())
@@ -762,7 +763,6 @@ def test_fill_many_isolates_mapping_proxy_row_errors(make_pdf, data):
     assert fields(last)["filtered"]["/V"] == "Grace"
 
 
-
 @pytest.mark.parametrize("strict", [True, False])
 @pytest.mark.parametrize(
     "container,mutation",
@@ -775,5 +775,3 @@ def test_fill_many_refuses_container_mutation(make_pdf, data, container, mutatio
     assert all(isinstance(item, FieldError) and item.field == "filtered" for item in results)
     assert all("unsafe" in str(item) for item in results)
     assert not container
-
-
