@@ -186,11 +186,11 @@ def image_form(photo="{{ picture }}"):
     return form.read()
 
 
-def png():
+def png(size=(12, 8)):
     from PIL import Image
 
     output = BytesIO()
-    Image.new("RGB", (12, 8), color="blue").save(output, format="PNG")
+    Image.new("RGB", size, color="blue").save(output, format="PNG")
     return output.getvalue()
 
 
@@ -848,3 +848,20 @@ def test_schema_does_not_execute_image_templates(monkeypatch):
     result = core.schema(pdf)
     assert result["required"] == ["picture", "signing"]
     assert result["properties"] == {"picture": {}, "signing": {}}
+
+
+def test_decompression_bomb_image_is_a_field_error_isolated_per_row(monkeypatch):
+    from PIL import Image
+
+    # Pillow refuses an image over twice MAX_IMAGE_PIXELS; a low limit keeps this test small.
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)
+    bomb = png((20, 20))
+    pdf = image_form()
+    with pytest.raises(FieldError, match="photo.*decompression bomb"):
+        fill(pdf, {"picture": bomb, "signing": None})
+    error, filled = core.fill_many(
+        pdf, [{"picture": bomb, "signing": None}, {"picture": png(), "signing": None}]
+    )
+    assert isinstance(error, FieldError)
+    assert error.field == "photo"
+    assert isinstance(filled, bytes)

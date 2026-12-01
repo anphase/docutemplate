@@ -339,8 +339,12 @@ def _image(value: object, data: Mapping[str, object], held: set[str]) -> bytes |
         raise ValueError("expected an image path or image bytes")
     from PIL import Image
 
-    with Image.open(BytesIO(value)) as image:
-        image.verify()
+    try:
+        with Image.open(BytesIO(value)) as image:
+            image.verify()
+    except Image.DecompressionBombError as exc:
+        # Not an OSError, so it would escape FieldError and fill_many's row isolation.
+        raise ValueError(str(exc)) from exc
     return value
 
 
