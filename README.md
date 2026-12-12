@@ -116,6 +116,11 @@ of a top-level data key holding the image. Fields without templates also accept
 paths or bytes directly by field name. A blank or `None` image is skipped. Signature
 fields stamp a handwritten image; they do not create cryptographic signatures.
 
+docutemplate accepts a rendered image path when it matches a string or `Path`
+value in your data, including values nested in dicts, lists or tuples. It also
+accepts a rendered string that names a top-level data key containing an image
+path or bytes. docutemplate raises `FieldError` for any other rendered image path.
+
 Pushbutton fields (`/FT /Btn` with the pushbutton flag) are treated as image
 fields. Ordinary AcroForm pushbuttons and PyPDFForm image fields both support
 stamping; no special JavaScript action or PyPDFForm marker is required. The
@@ -140,6 +145,22 @@ access but does not impose resource limits on template evaluation. A tooltip suc
 `{{ 9**9**9 }}` or two nested loops runs until the process is stopped, so when the
 PDFs come from people you do not trust, call `fill`, `fill_many` and `schema` in a
 worker process with a time limit and a memory limit.
+
+### PDF security
+
+docutemplate treats PDF templates as untrusted and evaluates them against the
+data you pass. It blocks a template's access to attributes whose names start
+with an underscore, such as `__class__`, and to the attributes and methods of a
+`Path` in your data. It also stops following circular parent references between
+fields.
+
+docutemplate trusts the data you pass. Templates can call public methods on
+custom data objects, which can change data or trigger other side effects.
+docutemplate blocks template calls to mutating methods on built-in lists, dicts
+and sets. For forms filled from someone else's data, pass plain strings, numbers,
+lists and dicts. docutemplate reads image files from paths in your data,
+including paths selected by rendered templates, so when your users supply image
+or signature values, accept image bytes so they cannot select files on your machine.
 
 ## CLI
 

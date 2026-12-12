@@ -26,6 +26,9 @@ All notable changes to this project are documented here, in the
 - README: the template sandbox is the immutable one, and a template from an untrusted PDF can
   use unbounded CPU and memory, so run fills of untrusted forms in a worker with time and memory
   limits. (2026-11-25)
+- README: a new PDF security section says what docutemplate blocks in a template and what it
+  trusts in the data; the image section says which rendered paths docutemplate reads.
+  (2026-12-12)
 
 ## [0.1.0]
 
