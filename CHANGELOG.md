@@ -21,6 +21,9 @@ All notable changes to this project are documented here, in the
   shows the filled values instead of the stale XFA copy. (2026-11-09)
 
 ### Security
+- Any error a template raises (such as dividing by zero for one row's data) is now a
+  `FieldError` for its field, so `fill_many` reports it for that row instead of stopping the
+  batch, and the CLI prints an error rather than a traceback. (2026-12-16)
 - Render templates with copies of caller data, block access to path object attributes, and
   restrict image reads to paths supplied in the original data. Stop at cycles in PDF field parents.
 - README: the template sandbox is the immutable one, and a template from an untrusted PDF can

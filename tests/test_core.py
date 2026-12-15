@@ -510,6 +510,19 @@ def test_fill_many_isolates_row_errors(make_pdf, data):
     assert core.fill_many(make_pdf(), []) == []
 
 
+@pytest.mark.parametrize(
+    "template,row",
+    [("{{ total / count }}", {"total": 1, "count": 0}), ("{{ 2.0 ** size }}", {"size": 10000})],
+)
+def test_fill_many_isolates_arithmetic_row_errors(make_pdf, data, template, row):
+    pdf = make_pdf({"filtered": template})
+    good = {**data, "total": 4, "count": 2, "size": 2}
+    first, error, last = core.fill_many(pdf, [good, {**data, **row}, good])
+    assert fields(first)["filtered"]["/V"] == fields(last)["filtered"]["/V"]
+    assert isinstance(error, FieldError)
+    assert error.field == "filtered"
+
+
 def test_fill_many_matches_fill(make_pdf, data):
     assert core.fill_many(make_pdf(), [data], flatten=True) == [
         fill(make_pdf(), data, flatten=True)

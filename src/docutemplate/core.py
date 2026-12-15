@@ -8,7 +8,7 @@ from os import PathLike, fspath
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, TypedDict
 
-from jinja2 import StrictUndefined, TemplateError, Undefined, meta, nodes
+from jinja2 import StrictUndefined, Undefined, meta, nodes
 from jinja2.sandbox import ImmutableSandboxedEnvironment, SandboxedEnvironment
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
@@ -468,7 +468,9 @@ def _fill(
                 button_values[name] = value if isinstance(value, bool) else str(value)
             if value is not None:
                 values[name] = value
-        except (TemplateError, ValueError, TypeError, OSError) as exc:
+        except Exception as exc:
+            # Template code can raise anything (e.g. ZeroDivisionError for one row's
+            # data); report it for this field so fill_many isolates the row.
             raise FieldError(name, str(exc)) from exc
     try:
         form = PdfWrapper(_prepare(content), use_full_widget_name=True)
