@@ -173,6 +173,12 @@ strict mypy on the package, and pytest with a 98% branch-coverage threshold.
 baselines and ratchet rules are in `docs/quality/baseline.md`.
 Tests build their PDF forms locally and need no network access.
 
+What the library and CLI promise is written as a
+[Nzira](https://nzira.dev/) spec in `nzira/`, with its code bindings in `nzira.json`.
+The Nzira CLI is a separate tool, not installed by the Python setup above; with it on
+your `PATH`, check the spec with `nzira check nzira` and `nzira drift nzira --repo .`.
+Update the spec in the same change as any behaviour it describes.
+
 ## Credits
 
 docutemplate is inspired by Ram Mehta's pdfjinja (2015, MIT), which introduced keeping Jinja templates in form field tooltips.

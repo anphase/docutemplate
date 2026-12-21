@@ -1,0 +1,177 @@
+# docutemplate: fill PDF forms from Jinja templates stored in each field's tooltip.
+# What the library and its CLI promise today, each promise shown by the README or the tests.
+# How to check and keep it true: README.md, "Development".
+
+# --- What the library reads and gives back
+
+# A form: a path, PDF bytes or an open binary stream (README, "Python API").
+type Form:
+  source: String
+
+# The data for one fill: a Python mapping with string keys; values may be nested mappings, text,
+# numbers, image paths or bytes. v0 has no mapping type, so `values` stands in for that opaque
+# mapping. (The CLI reads it from a JSON object or a CSV row.)
+type Data:
+  values: String
+
+type FieldKind = text | checkbox | radio | choice | image | signature | unknown
+
+# One entry of `inspect`: JSON-compatible, with export options for radio and choice fields.
+type FieldInfo:
+  name: String
+  type: FieldKind
+  template: String?
+  options: List[String]
+
+# Reading a field when it is filled: does its tooltip hold a template, and is there data under
+# its name? A tooltip is a template when it contains `{{`, `{%` or `{#`.
+type Field:
+  name: String
+  has_template: Bool
+  has_data: Bool
+
+type ValueSource = rendered_template | data_by_name | kept
+
+# The keyword-only options of fill and fill_many: `*, flatten=False, strict=True`.
+type Options:
+  flatten: Bool
+  strict: Bool
+
+type FillRequest:
+  form: Form
+  data: Data
+  options: Options
+
+type BatchRequest:
+  form: Form
+  rows: List[Data]
+  options: Options
+
+# A command line: `docutemplate fill FORM DATA -o OUT [--row N] [--flatten] [--no-strict]`
+# or `docutemplate inspect FORM`.
+type CommandLine:
+  argv: List[String]
+
+# main returns 0; a docutemplate, file or value error leaves through argparse as SystemExit(2),
+# which failed(exit_code) stands for. Other errors (such as an oversized CSV field) are not caught.
+type ExitStatus = success | failed(exit_code: Int)
+
+# pdf_failed is PDFError; file_unreadable is the OSError from reading the input PDF.
+type Filled = pdf(bytes: String) | field_failed(field: String, message: String) | pdf_failed(message: String) | file_unreadable(message: String)
+
+type Inspected = fields(list: List[FieldInfo]) | pdf_failed(message: String) | file_unreadable(message: String)
+
+# A tooltip with a Jinja syntax error raises Jinja's TemplateSyntaxError (template_invalid).
+type DataSchema = described(json_schema: String) | template_invalid(message: String) | pdf_failed(message: String) | file_unreadable(message: String)
+
+# One result per row, in row order: the filled PDF bytes or that row's DocutemplateError.
+type RowResult = filled(pdf: String) | failed(error: String)
+type Batch = results(rows: List[RowResult]) | pdf_failed(message: String) | file_unreadable(message: String)
+
+# --- Decisions
+
+# Where a field's value comes from. A template wins over a same-name data entry; a field with
+# neither keeps the value already in the PDF.
+fn value_source(field: Field) -> ValueSource:
+  return when field.has_template then ValueSource.rendered_template else when field.has_data then ValueSource.data_by_name else ValueSource.kept
+
+# --- Tasks bound to the code (nzira.json maps "docutemplate" to src/docutemplate)
+
+task fill_pdf(form: Form, data: Data, flatten: Bool, strict: Bool) -> Filled:
+  handler: py("docutemplate.core.fill")
+
+task fill_rows(form: Form, rows: List[Data], flatten: Bool, strict: Bool) -> Batch:
+  handler: py("docutemplate.core.fill_many")
+
+task inspect_form(form: Form) -> Inspected:
+  handler: py("docutemplate.core.inspect")
+
+task describe_data(form: Form) -> DataSchema:
+  handler: py("docutemplate.core.schema")
+
+# `docutemplate fill|inspect ...` and `python -m docutemplate`.
+task run_cli(argv: List[String]) -> ExitStatus:
+  handler: py("docutemplate.cli.main")
+
+# --- Workflows
+
+workflow fill_form(request: FillRequest) -> Filled:
+  return run fill_pdf(request.form, request.data, flatten = request.options.flatten, strict = request.options.strict)
+
+workflow fill_batch(request: BatchRequest) -> Batch:
+  return run fill_rows(request.form, request.rows, flatten = request.options.flatten, strict = request.options.strict)
+
+workflow inspect_fields(form: Form) -> Inspected:
+  return run inspect_form(form)
+
+workflow describe_form(form: Form) -> DataSchema:
+  return run describe_data(form)
+
+workflow command(line: CommandLine) -> ExitStatus:
+  return run run_cli(line.argv)
+
+# --- Features
+
+feature docutemplate.fill:
+  why: "Fill a PDF form from data with the mapping kept inside the form, so there is no separate mapping file to keep in sync."
+  input: FillRequest
+  output: Filled
+  uses: fill_form, value_source
+  promises:
+    - "A field's tooltip (/TU) is a Jinja template when it contains {{, {% or {#; other tooltip text is left alone."
+    - "A template takes priority over a same-name data entry; a field with neither keeps its existing value."
+    - "fill returns new PDF bytes and never modifies the input PDF."
+    - "Templates render in Jinja's ImmutableSandboxedEnvironment with autoescaping off, which refuses mutation of built-in containers (dicts, lists, sets) in the data; custom objects in the data must be trusted. The sandbox sets no CPU or memory limit, so forms from untrusted people are filled in a worker process with time and memory limits."
+    - "With strict=True a template that uses a missing value without handling it (as with the default filter) raises FieldError naming the field. With strict=False a missing value prints as empty, though an operation on it can still fail."
+    - "Any error a template raises becomes a FieldError for its field; PDF parsing and filling errors are PDFError; an input PDF that cannot be read stays OSError, while an unreadable image path is a FieldError."
+    - "Checkbox text, trimmed of surrounding whitespace, is false when empty or false, 0, no, off, none or null (case insensitive), and true otherwise."
+    - "flatten=True makes the filled form fields non-interactive and keeps their visible contents; a pushbutton with no image to stamp is removed. Links survive unless an image is stamped on the same page."
+    - "Image and signature fields stamp an image from a path or bytes the caller supplied in the data; a path named only in a tooltip is refused as a FieldError. They never create a cryptographic signature."
+    - "An encrypted form raises PDFError; decrypt it first."
+    - "A hybrid form's XFA copy is dropped, so readers show the filled AcroForm values. XFA-only forms are not supported."
+
+feature docutemplate.fill_many:
+  why: "Fill one form for many rows, reading the template once, without one bad row blocking the rest."
+  input: BatchRequest
+  output: Batch
+  uses: fill_batch, value_source
+  promises:
+    - "One result per row, in row order: the filled PDF bytes or that row's DocutemplateError."
+    - "A template PDF that cannot be parsed raises PDFError once instead of failing every row; a missing file raises OSError."
+
+feature docutemplate.inspect:
+  why: "Show what a form contains and which tooltips are templates, so an author can confirm a template reached the PDF."
+  input: Form
+  output: Inspected
+  uses: inspect_fields
+  promises:
+    - "Each field is a JSON-compatible entry with name, type, template (null when none) and options."
+    - "Hierarchical fields use their fully qualified names, such as customer.name."
+    - "Radio and choice fields list their export values; other types list none."
+
+feature docutemplate.schema:
+  why: "Let a caller validate rows before filling, from the form alone."
+  input: Form
+  output: DataSchema
+  uses: describe_form, inspect_fields
+  promises:
+    - "The result is a JSON Schema (draft 2020-12) object."
+    - "Undeclared variables in tooltip templates (inputs, not loop or set names) are required; fields without templates are optional keys typed by field type, unless a tooltip uses that name, which makes it required too."
+
+feature docutemplate.cli:
+  why: "Fill and inspect forms from a shell without writing Python."
+  input: CommandLine
+  output: ExitStatus
+  uses: command, fill_form, inspect_fields, value_source
+  promises:
+    - "inspect prints JSON to stdout."
+    - "fill takes a JSON object or one CSV row (UTF-8, BOM allowed); --row is 1-based, excludes the header and defaults to the first row."
+    - "Docutemplate, file and value errors go to stderr with exit code 2, and the output PDF is written only after filling succeeds."
+
+# --- Where it ships
+
+# The `docutemplate` console script (pyproject.toml). v0 has no surface for an importable
+# package, so check warns that no target ships the Python API features.
+target docutemplate.cli_app:
+  surface: cli
+  serves: docutemplate.cli
