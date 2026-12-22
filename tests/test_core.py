@@ -3,8 +3,15 @@ from io import BytesIO
 from types import MappingProxyType
 
 import pytest
-from pypdf import PdfReader, PdfWriter
-from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, TextStringObject
+from pypdf import PdfReader, PdfWriter, apply_configuration
+from pypdf.generic import (
+    ArrayObject,
+    DictionaryObject,
+    NameObject,
+    NumberObject,
+    StreamObject,
+    TextStringObject,
+)
 from PyPDFForm import Fields, PdfWrapper
 
 from docutemplate import FieldError, PDFError, __version__, core, fill, inspect
@@ -861,3 +868,172 @@ def test_schema_does_not_execute_image_templates(monkeypatch):
     result = core.schema(pdf)
     assert result["required"] == ["picture", "signing"]
     assert result["properties"] == {"picture": {}, "signing": {}}
+
+
+EPS = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n%%EndComments\nshowpage\n%%EOF\n"
+
+
+def iptc(payload):
+    """Wrap an image in an IPTC file, which Pillow unwraps and opens on load."""
+    fields = [
+        (3, 60, b"\x01\x00"),
+        (3, 20, b"\x0a"),
+        (3, 30, b"\x0a"),
+        (3, 120, b"\x05"),
+        (8, 10, payload),
+    ]
+    return b"".join(
+        bytes([0x1C, record, tag]) + len(body).to_bytes(2, "big") + body
+        for record, tag, body in fields
+    )
+
+
+@pytest.mark.parametrize("image", [EPS, iptc(EPS)], ids=["eps", "iptc-wrapped-eps"])
+@pytest.mark.parametrize("source", ["tooltip", "data"])
+def test_image_never_reaches_ghostscript(monkeypatch, image, source):
+    from PIL import EpsImagePlugin
+
+    # Pillow runs the external gs program to draw PostScript. A tooltip can spell
+    # out image bytes itself, so an untrusted form alone could start it.
+    commands = []
+    monkeypatch.setattr(EpsImagePlugin, "gs_binary", "gs")
+    monkeypatch.setattr("subprocess.check_call", lambda command, **_: commands.append(command))
+    literal = "".join(f"\\x{byte:02x}" for byte in image)
+    photo = "{{ '" + literal + "'.encode('latin-1') }}" if source == "tooltip" else "{{ picture }}"
+    bad = {"picture": image, "signing": None}
+    result = core.fill_many(image_form(photo=photo), [bad])[0]
+    assert commands == []
+    assert isinstance(result, FieldError)
+    assert result.field == "photo"
+    assert "cannot identify image file" in str(result)
+
+
+@pytest.mark.parametrize("name", ["AVIF", "BMP", "GIF", "JPEG", "JPEG2000", "PPM", "TIFF", "WEBP"])
+def test_raster_image_formats_are_stamped(name):
+    from PIL import Image, features
+
+    codec = {"AVIF": "avif", "JPEG2000": "jpg_2000", "WEBP": "webp"}.get(name)
+    if codec and not features.check(codec):
+        pytest.skip(f"this Pillow build has no {name} codec")
+    output = BytesIO()
+    Image.new("RGB", (12, 8), color="blue").save(output, format=name)
+    result = fill(image_form(), {"picture": output.getvalue(), "signing": None})
+    assert len(PdfReader(BytesIO(result)).pages[0].images) == 1
+
+
+def disguised_form(make_pdf, template, disguise):
+    """Return a form whose text field PyPDFForm would build as an image widget."""
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(make_pdf({"filtered": template}))))
+    page = writer.pages[0]
+    widget = next(ref for ref in page["/Annots"] if ref.get_object().get("/T") == "filtered")
+    if disguise == "image-action":
+        widget.get_object()[NameObject("/A")] = DictionaryObject(
+            {NameObject("/JS"): TextStringObject("event.target.buttonImportIcon();")}
+        )
+    else:
+        # PyPDFForm drops a parent's name when it equals the child's, so this
+        # signature "filtered.filtered" takes over the text field "filtered".
+        signature = {NameObject("/FT"): NameObject("/Sig")}
+        name = {NameObject("/T"): TextStringObject("filtered")}
+        parent = writer._add_object(DictionaryObject(signature | name))
+        child = DictionaryObject(widget.get_object() | signature | {NameObject("/Parent"): parent})
+        del child["/TU"]
+        page["/Annots"].append(writer._add_object(child))
+    return pdf_bytes(writer)
+
+
+@pytest.mark.parametrize("disguise", ["image-action", "same-name-signature"])
+def test_disguised_text_field_cannot_embed_a_local_file(make_pdf, data, tmp_path, disguise):
+    private = tmp_path / "private.png"
+    private.write_bytes(png())
+    pdf = disguised_form(make_pdf, "{{ '" + str(private) + "' }}", disguise)
+    result = fill(pdf, data)
+    page = PdfReader(BytesIO(result)).pages[0]
+    assert not page.images
+    widgets = [ref.get_object() for ref in page["/Annots"]]
+    assert str(private) in [widget.get("/V") for widget in widgets if widget.get("/FT") == "/Tx"]
+
+
+def jbig2_catalog():
+    """Return a PDF whose catalog sits in a JBIG2 object stream, decoded on opening."""
+    out = bytearray(b"%PDF-1.5\n")
+    offsets = []
+    catalog = b"1 0 <</Type/Catalog/Pages 2 0 R>>"
+    for body in [
+        b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n",
+        b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>endobj\n",
+        b"4 0 obj<</Type/ObjStm/N 1/First 4/Filter/JBIG2Decode/Length %d>>stream\n%s\n"
+        b"endstream endobj\n" % (len(catalog), catalog),
+    ]:
+        offsets.append(len(out))
+        out += body
+    start = len(out)
+    entries = [(0, 0), (2, 4), *((1, offset) for offset in [*offsets, start])]
+    table = b"".join(bytes([kind]) + at.to_bytes(3, "big") + b"\0" for kind, at in entries)
+    out += b"5 0 obj<</Type/XRef/Size 6/Root 1 0 R/W[1 3 1]/Length %d>>stream\n" % len(table)
+    return bytes(out + table + b"\nendstream endobj\nstartxref\n%d\n%%%%EOF" % start)
+
+
+def with_jbig2(pdf, place):
+    """Add a JBIG2 stream to the first page, as its content or as a scanned image."""
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(pdf)))
+    page = writer.pages[0]
+    stream = StreamObject()
+    stream._data = b"scan"
+    stream[NameObject("/Filter")] = NameObject("/JBIG2Decode")
+    if place == "content":
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    else:
+        stream[NameObject("/Type")] = NameObject("/XObject")
+        stream[NameObject("/Subtype")] = NameObject("/Image")
+        resources = page.setdefault(NameObject("/Resources"), DictionaryObject()).get_object()
+        xobjects = resources.setdefault(NameObject("/XObject"), DictionaryObject()).get_object()
+        xobjects[NameObject("/Scan")] = writer._add_object(stream)
+    return pdf_bytes(writer)
+
+
+@pytest.fixture
+def commands(monkeypatch):
+    """Record external programs pypdf starts, with its JBIG2 decoder installed."""
+    started = []
+
+    def run(command, **_):
+        started.append(command)
+        raise OSError("external program started")
+
+    monkeypatch.setattr("subprocess.run", run)
+    with apply_configuration(jbig2dec_binary="jbig2dec"):
+        yield started
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: inspect(jbig2_catalog()),
+        lambda: core.schema(jbig2_catalog()),
+        lambda: fill(jbig2_catalog(), {}),
+        lambda: core.fill_many(jbig2_catalog(), [{}]),
+        lambda: fill(with_jbig2(image_form(), "content"), {"picture": png(), "signing": None}),
+        lambda: core.fill_many(
+            with_jbig2(image_form(), "content"), [{"picture": png(), "signing": None}]
+        )[0],
+    ],
+    ids=["inspect", "schema", "fill", "fill_many", "fill-stamp", "fill_many-stamp"],
+)
+def test_pdf_never_reaches_the_jbig2_program(commands, call):
+    try:
+        result = call()
+    except PDFError as exc:
+        result = exc
+    assert commands == []
+    assert isinstance(result, PDFError)
+
+
+@pytest.mark.parametrize("flatten", [False, True])
+def test_form_with_a_jbig2_scan_still_fills(commands, flatten):
+    pdf = with_jbig2(image_form(), "image")
+    result = fill(pdf, {"picture": png(), "signing": None}, flatten=flatten)
+    resources = PdfReader(BytesIO(result)).pages[0]["/Resources"]["/XObject"]
+    scans = [ref.get_object() for ref in resources.values()]
+    assert b"scan" in [item._data for item in scans if item.get("/Filter") == "/JBIG2Decode"]
+    assert commands == []

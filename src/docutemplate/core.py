@@ -10,17 +10,31 @@ from typing import Any, BinaryIO, Literal, TypedDict
 
 from jinja2 import StrictUndefined, Undefined, meta, nodes
 from jinja2.sandbox import ImmutableSandboxedEnvironment, SandboxedEnvironment
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfReader, PdfWriter, apply_configuration
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
 from PyPDFForm import PdfWrapper
 from PyPDFForm.middleware.checkbox import Checkbox
 from PyPDFForm.middleware.image import Image
 from PyPDFForm.middleware.radio import Radio
+from PyPDFForm.middleware.signature import Signature
+from PyPDFForm.middleware.text import Text
 
 from .errors import DocutemplateError, FieldError, PDFError
 
 PdfSource = str | PathLike[str] | bytes | BinaryIO
 FieldType = Literal["text", "checkbox", "radio", "choice", "image", "signature", "unknown"]
+
+# Pillow draws EPS by running the external Ghostscript program, and some of its
+# other formats can wrap an EPS. A template can spell out image bytes itself, so
+# only formats that Pillow decodes in process are opened.
+_IMAGE_FORMATS = ("PNG", "JPEG", "GIF", "BMP", "TIFF", "WEBP", "PPM", "JPEG2000", "AVIF")
+
+# pypdf decodes JBIG2 streams by running the external jbig2dec program, and a
+# crafted PDF can use one anywhere, even for its own structure. Scanned images
+# are copied without decoding, so forms that hold them still fill. A host that
+# sets pypdf's deprecated filters.JBIG2DEC_BINARY still gets that program: turning
+# off pypdf's legacy handling would also drop any size limits the host set there.
+_in_process = apply_configuration(jbig2dec_binary=None)
 
 
 class FieldInfo(TypedDict):
@@ -80,6 +94,7 @@ def _field_info(name: str, field: Any) -> FieldInfo:
     }
 
 
+@_in_process
 def _inspect(content: bytes) -> list[FieldInfo]:
     try:
         reader = PdfReader(BytesIO(content))
@@ -339,7 +354,7 @@ def _image(value: object, data: Mapping[str, object], held: set[str]) -> bytes |
         raise ValueError("expected an image path or image bytes")
     from PIL import Image
 
-    with Image.open(BytesIO(value)) as image:
+    with Image.open(BytesIO(value), formats=_IMAGE_FORMATS) as image:
         image.verify()
     return value
 
@@ -435,6 +450,28 @@ def _field_schema(info: FieldInfo) -> dict[str, Any]:
     return {} if kind == "unknown" else {"type": "string"}
 
 
+def _set_widget_types(form: PdfWrapper, fields: list[FieldInfo]) -> None:
+    """Construct middleware from PDF field types, not PyPDFForm's own guesses.
+
+    Those rest on /AS heuristics and a proprietary image action marker. Buttons
+    stay idle until _finalize sets their export states directly.
+    """
+    for info in fields:
+        name = info["name"]
+        if info["type"] == "checkbox":
+            form.widgets[name] = Checkbox(name)
+        elif info["type"] == "radio":
+            form.widgets[name] = Radio(name)
+        elif info["type"] == "image":
+            form.widgets[name] = Image(name)
+        elif info["type"] != "signature" and isinstance(form.widgets.get(name), Signature):
+            # Image middleware (Image is a Signature) opens a string as a file
+            # path. A crafted form can make PyPDFForm see an image where the PDF
+            # has a text field, whose string _image never checked.
+            form.widgets[name] = Text(name)
+
+
+@_in_process
 def _fill(
     content: bytes,
     fields: list[FieldInfo],
@@ -474,17 +511,7 @@ def _fill(
             raise FieldError(name, str(exc)) from exc
     try:
         form = PdfWrapper(_prepare(content), use_full_widget_name=True)
-        for info in fields:
-            name = info["name"]
-            # Construct middleware from PDF field types, not PyPDFForm's /AS
-            # heuristics or proprietary image action marker. Keep buttons idle
-            # until _finalize sets their export states directly.
-            if info["type"] == "checkbox":
-                form.widgets[name] = Checkbox(name)
-            elif info["type"] == "radio":
-                form.widgets[name] = Radio(name)
-            elif info["type"] == "image":
-                form.widgets[name] = Image(name)
+        _set_widget_types(form, fields)
         # Validate assignments separately, then fill once: image stamping may
         # remove all image widgets, so sequential fills would lose later images.
         for name, value in values.items():

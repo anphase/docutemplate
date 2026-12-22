@@ -113,8 +113,10 @@ Install the `images` extra. Set the tooltip to a single expression such as
 `{"signature_image": image_bytes}`. Single expressions retain the original path
 or bytes. More complex templates can render a path held in the data or the name
 of a top-level data key holding the image. Fields without templates also accept
-paths or bytes directly by field name. A blank or `None` image is skipped. Signature
-fields stamp a handwritten image; they do not create cryptographic signatures.
+paths or bytes directly by field name. Images can be PNG, JPEG, GIF, BMP, TIFF, WebP,
+PPM, JPEG 2000 or AVIF; other formats, including EPS, raise `FieldError`. A blank or
+`None` image is skipped. Signature fields stamp a handwritten image; they do not
+create cryptographic signatures.
 
 Pushbutton fields (`/FT /Btn` with the pushbutton flag) are treated as image
 fields. Ordinary AcroForm pushbuttons and PyPDFForm image fields both support
@@ -134,12 +136,15 @@ Use `default` for optional values: `{{ middle_name | default('') }}`.
 Catch `docutemplate.DocutemplateError` for document/template/value errors,
 `FieldError` for a particular field (`error.field` gives its name), and `PDFError`
 for PDF parsing/filling errors. File access errors remain `OSError` subclasses.
-AcroForm PDFs are supported; encrypted PDFs must be decrypted first. XFA-only
-forms are not supported. Use trusted data objects; sandboxing restricts template
-access but does not impose resource limits on template evaluation. A tooltip such as
-`{{ 9**9**9 }}` or two nested loops runs until the process is stopped, so when the
-PDFs come from people you do not trust, call `fill`, `fill_many` and `schema` in a
-worker process with a time limit and a memory limit.
+AcroForm PDFs are supported; encrypted PDFs must be decrypted first. XFA-only forms are
+not supported. docutemplate does not start Ghostscript or `jbig2dec`, so a form that
+needs JBIG2 decoding raises `PDFError`; scanned JBIG2 images are kept as they are. The
+exception is a program that sets pypdf's deprecated `filters.JBIG2DEC_BINARY`, which
+turns `jbig2dec` back on. Use trusted data objects; sandboxing restricts template access
+but does not impose resource limits on template evaluation. A tooltip such as `{{
+9**9**9 }}` or two nested loops runs until the process is stopped, so when the PDFs come
+from people you do not trust, call `fill`, `fill_many` and `schema` in a worker process
+with a time limit and a memory limit.
 
 ## CLI
 

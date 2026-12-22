@@ -127,7 +127,9 @@ feature docutemplate.fill:
     - "Checkbox text, trimmed of surrounding whitespace, is false when empty or false, 0, no, off, none or null (case insensitive), and true otherwise."
     - "flatten=True makes the filled form fields non-interactive and keeps their visible contents; a pushbutton with no image to stamp is removed. Links survive unless an image is stamped on the same page."
     - "Image and signature fields stamp an image from a path or bytes the caller supplied in the data; a path named only in a tooltip is refused as a FieldError. They never create a cryptographic signature."
+    - "Images are PNG, JPEG, GIF, BMP, TIFF, WebP, PPM, JPEG 2000 or AVIF; any other format, including EPS, is a FieldError, so filling a form never starts Ghostscript."
     - "An encrypted form raises PDFError; decrypt it first."
+    - "Reading or filling a form does not start jbig2dec unless the calling program sets pypdf's deprecated filters.JBIG2DEC_BINARY: a form whose structure, fonts or page content must be decoded from JBIG2 raises PDFError, while scanned JBIG2 images are kept as they are."
     - "A hybrid form's XFA copy is dropped, so readers show the filled AcroForm values. XFA-only forms are not supported."
 
 feature docutemplate.fill_many:

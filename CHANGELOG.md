@@ -21,6 +21,16 @@ All notable changes to this project are documented here, in the
   shows the filled values instead of the stale XFA copy. (2026-11-09)
 
 ### Security
+- Reading or filling a form no longer starts the external `jbig2dec` program, which pypdf runs
+  when it is installed and a PDF holds JBIG2 data it must decode. Such a form now raises
+  `PDFError`; a form that only contains JBIG2 scans still fills. Setting pypdf's deprecated
+  `filters.JBIG2DEC_BINARY` turns the program back on. (2026-12-23)
+- A form could present a text field that PyPDFForm treats as an image field, and so embed any
+  image file named in its tooltip in the output. Such a field is now filled as text. (2026-12-23)
+- Accept only PNG, JPEG, GIF, BMP, TIFF, WebP, PPM, JPEG 2000 and AVIF images. Pillow draws EPS
+  by running Ghostscript, and a tooltip can contain EPS data, so a form from someone else could
+  start that program with its own PostScript. EPS and other formats now raise `FieldError`.
+  (2026-12-23)
 - Any error a template raises (such as dividing by zero for one row's data) is now a
   `FieldError` for its field, so `fill_many` reports it for that row instead of stopping the
   batch, and the CLI prints an error rather than a traceback. (2026-12-16)
