@@ -73,7 +73,10 @@ type Batch = results(rows: List[RowResult]) | pdf_failed(message: String) | file
 # Where a field's value comes from. A template wins over a same-name data entry; a field with
 # neither keeps the value already in the PDF.
 fn value_source(field: Field) -> ValueSource:
-  return when field.has_template then ValueSource.rendered_template else when field.has_data then ValueSource.data_by_name else ValueSource.kept
+  return when:
+    field.has_template => ValueSource.rendered_template
+    field.has_data     => ValueSource.data_by_name
+    else               => ValueSource.kept
 
 # --- Tasks bound to the code (nzira.json maps "docutemplate" to src/docutemplate)
 
