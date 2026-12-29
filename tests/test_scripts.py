@@ -1,6 +1,7 @@
 """The check scripts in a checkout with no `.venv`: uv, when installed, supplies the environment."""
 
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -15,7 +16,7 @@ pytestmark = pytest.mark.skipif(os.name != "posix", reason="the check scripts ne
 def _logger(path, name, log, then=""):
     """A command that logs its name and each argument in brackets, then runs `then`."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    body = f"{{ printf '%s' '{name}'; printf ' [%s]' \"$@\"; echo; }} >> '{log}'"
+    body = f"{{ printf '%s' '{name}'; printf ' [%s]' \"$@\"; echo; }} >> {shlex.quote(str(log))}"
     path.write_text(f"#!/bin/sh\n{body}\n{then}\n", encoding="utf-8")
     path.chmod(0o755)
 
@@ -26,6 +27,7 @@ def checkout(tmp_path):
     shutil.copytree(SCRIPTS, tmp_path / "scripts")
     log = tmp_path / "log"
     log.touch()
+    (tmp_path / "uv.lock").touch()
     env_bin = tmp_path / "uv-env" / "bin"
     _logger(env_bin / "python", "uv-env", log)
     # Like `uv run <options> scripts/...`: activate the environment, then run the script.
@@ -33,7 +35,8 @@ def checkout(tmp_path):
         tmp_path / "bin" / "uv",
         "uv",
         log,
-        f'export VIRTUAL_ENV="{env_bin.parent}" PATH="{env_bin}:$PATH"\n'
+        f"export VIRTUAL_ENV={shlex.quote(str(env_bin.parent))}\n"
+        f'export PATH={shlex.quote(str(env_bin))}:"$PATH"\n'
         'while [ "${1#scripts/}" = "$1" ]; do shift; done\n'
         'exec "$@"',
     )
@@ -78,3 +81,12 @@ def test_a_venv_or_an_active_environment_is_used_before_uv(checkout, tmp_path, s
     result, calls = checkout(script)
     assert result.returncode == 0, result.stderr
     assert calls and all(call.startswith("venv ") for call in calls)
+
+
+@pytest.mark.parametrize("script", ["check.sh", "ci-local.sh"])
+def test_without_a_lockfile_the_scripts_use_the_system_python(checkout, tmp_path, script):
+    (tmp_path / "uv.lock").unlink()
+    _logger(tmp_path / "bin" / "python", "system", tmp_path / "log")
+    result, calls = checkout(script)
+    assert result.returncode == 0, result.stderr
+    assert calls and all(call.startswith("system ") for call in calls)

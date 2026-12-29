@@ -1,2 +1,3 @@
 include scripts/check.sh
+include scripts/ci-local.sh
 include tests/conftest.py
