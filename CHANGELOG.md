@@ -25,6 +25,8 @@ All notable changes to this project are documented here, in the
 - Require pypdf 7.4.2 or later. Older versions can use large amounts of memory and time on a small
   form with an oversized font character map (CVE-2026-150312); such a form now raises `PDFError`.
   (2026-12-30)
+- When pages of a form share content or resources, a stamped image or a flattened value now stays
+  on its own page. A page could show, or carry, what was filled into another. (2026-12-30)
 - The command line escapes control characters that come from a form, so a crafted form cannot send
   commands to the terminal through `inspect` output or an error message. (2026-12-30)
 - Reading or filling a form no longer starts the external `jbig2dec` program, which pypdf runs

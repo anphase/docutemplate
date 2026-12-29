@@ -138,6 +138,7 @@ feature docutemplate.fill:
     - "Images are PNG, JPEG, GIF, BMP, TIFF, WebP, PPM, JPEG 2000 or AVIF; any other format, including EPS, is a FieldError, so filling a form never starts Ghostscript."
     - "An encrypted form raises PDFError; decrypt it first."
     - "Stamping an image removes only the fields it fills; links and other fields on the page stay."
+    - "A stamped image or a flattened value stays on its own page, even when pages share content or resources."
     - "A form font whose character map is larger than pypdf's limits raises PDFError instead of being expanded."
     - "Reading or filling a form never starts jbig2dec: a form whose structure, fonts or page content must be decoded from JBIG2 raises PDFError, while scanned JBIG2 images are kept as they are."
     - "A hybrid form's XFA copy is dropped, so readers show the filled AcroForm values. XFA-only forms are not supported."

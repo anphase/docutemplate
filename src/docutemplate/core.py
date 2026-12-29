@@ -201,6 +201,24 @@ def _detach(widget: Any) -> None:
         widget = parent
 
 
+def _unshare(writer: PdfWriter, page: Any) -> None:
+    """Give a page its own content and resources before drawing on it.
+
+    Pages may share either, and a merge changes them in place.
+    """
+    contents = page.get_contents()
+    if contents is not None:
+        page[NameObject("/Contents")] = writer._add_object(contents)
+    resources = DictionaryObject()
+    resources.update(page.get("/Resources", DictionaryObject()).get_object())
+    for key, value in list(resources.items()):
+        if isinstance(value.get_object(), DictionaryObject):
+            copy = DictionaryObject()
+            copy.update(value.get_object())
+            resources[key] = copy
+    page[NameObject("/Resources")] = resources
+
+
 def _stamp(writer: PdfWriter, content: bytes, images: Mapping[str, bytes]) -> None:
     """Draw each image in its widgets' rectangles and remove those widgets.
 
@@ -237,6 +255,11 @@ def _finalize(
 ) -> bytes:
     """Generate visible appearances with PyPDFForm's pure Python PDF backend."""
     writer = PdfWriter(clone_from=PdfReader(BytesIO(content)))
+    for page in writer.pages:  # before anything is drawn on a page
+        annotations = (ref.get_object() for ref in page.get("/Annots", []))
+        widgets = [item for item in annotations if item.get("/Subtype") == "/Widget"]
+        if widgets and (flatten or any(_ancestry(item)[0] in images for item in widgets)):
+            _unshare(writer, page)
     _stamp(writer, content, images)
     roots = []
     for page in writer.pages:

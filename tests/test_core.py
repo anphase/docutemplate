@@ -1098,6 +1098,43 @@ def test_images_are_stamped_on_their_own_page_and_place():
     assert b"75 0 0 50 62.5 300 cm" in drawn
 
 
+@pytest.mark.parametrize("shared", ["resources", "xobjects", "contents", "content array"])
+def test_a_stamped_image_stays_off_pages_that_share_objects(shared):
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.append(PdfReader(BytesIO(image_form())))
+    stream = DecodedStreamObject()
+    stream.set_data(b"0 0 10 10 re f")
+    xobjects = writer._add_object(DictionaryObject())
+    contents = writer._add_object(stream)
+    value = {
+        "resources": writer._add_object(DictionaryObject({NameObject("/XObject"): xobjects})),
+        "xobjects": DictionaryObject({NameObject("/XObject"): xobjects}),
+        "contents": contents,
+        "content array": writer._add_object(ArrayObject([contents])),
+    }[shared]
+    key = "/Resources" if shared in {"resources", "xobjects"} else "/Contents"
+    for page in writer.pages:
+        page[NameObject(key)] = value
+    result = fill(pdf_bytes(writer), {"picture": png(), "signing": png()})
+    first, second = PdfReader(BytesIO(result)).pages
+    assert not first.images
+    assert second.images
+    assert b" Do" not in (first.get_contents().get_data() if "/Contents" in first else b"")
+
+
+def test_flattened_values_stay_off_pages_that_share_resources(make_pdf, data):
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.append(PdfReader(BytesIO(make_pdf())))
+    shared = writer._add_object(DictionaryObject({NameObject("/XObject"): DictionaryObject()}))
+    for page in writer.pages:
+        page[NameObject("/Resources")] = shared
+    result = fill(pdf_bytes(writer), data, flatten=True)
+    first = PdfReader(BytesIO(result)).pages[0]
+    assert not first["/Resources"]["/XObject"]
+
+
 def nested_image_form(*nested):
     """Move the named fields under one parent, "group", which holds the signature type."""
     writer = PdfWriter(clone_from=PdfReader(BytesIO(image_form())))
