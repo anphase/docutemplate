@@ -80,19 +80,24 @@ fn value_source(field: Field) -> ValueSource:
 
 # --- Tasks bound to the code (nzira.json maps "docutemplate" to src/docutemplate)
 
+# 2026-12-30: same signature and outcomes; images are now drawn on the page by docutemplate itself.
 task fill_pdf(form: Form, data: Data, flatten: Bool, strict: Bool) -> Filled:
   handler: py("docutemplate.core.fill")
 
+# 2026-12-30: same signature and outcomes; fills each row as fill_pdf does.
 task fill_rows(form: Form, rows: List[Data], flatten: Bool, strict: Bool) -> Batch:
   handler: py("docutemplate.core.fill_many")
 
+# 2026-12-30: unchanged; its file also holds the image drawing that changed.
 task inspect_form(form: Form) -> Inspected:
   handler: py("docutemplate.core.inspect")
 
+# 2026-12-30: unchanged; its file also holds the image drawing that changed.
 task describe_data(form: Form) -> DataSchema:
   handler: py("docutemplate.core.schema")
 
 # `docutemplate fill|inspect ...` and `python -m docutemplate`.
+# 2026-12-30: same arguments and exit codes; text from a form is escaped before printing.
 task run_cli(argv: List[String]) -> ExitStatus:
   handler: py("docutemplate.cli.main")
 
@@ -128,11 +133,13 @@ feature docutemplate.fill:
     - "With strict=True a template that uses a missing value without handling it (as with the default filter) raises FieldError naming the field. With strict=False a missing value prints as empty, though an operation on it can still fail."
     - "Any error a template raises becomes a FieldError for its field; PDF parsing and filling errors are PDFError; an input PDF that cannot be read stays OSError, while an unreadable image path is a FieldError."
     - "Checkbox text, trimmed of surrounding whitespace, is false when empty or false, 0, no, off, none or null (case insensitive), and true otherwise."
-    - "flatten=True makes the filled form fields non-interactive and keeps their visible contents; a pushbutton with no image to stamp is removed. Links survive unless an image is stamped on the same page."
+    - "flatten=True makes the filled form fields non-interactive and keeps their visible contents; a pushbutton with no image to stamp is removed. Links survive."
     - "Image and signature fields stamp an image from a path or bytes the caller supplied in the data; a path named only in a tooltip is refused as a FieldError. They never create a cryptographic signature."
     - "Images are PNG, JPEG, GIF, BMP, TIFF, WebP, PPM, JPEG 2000 or AVIF; any other format, including EPS, is a FieldError, so filling a form never starts Ghostscript."
     - "An encrypted form raises PDFError; decrypt it first."
-    - "Reading or filling a form does not start jbig2dec unless the calling program sets pypdf's deprecated filters.JBIG2DEC_BINARY: a form whose structure, fonts or page content must be decoded from JBIG2 raises PDFError, while scanned JBIG2 images are kept as they are."
+    - "Stamping an image removes only the fields it fills; links and other fields on the page stay."
+    - "A form font whose character map is larger than pypdf's limits raises PDFError instead of being expanded."
+    - "Reading or filling a form never starts jbig2dec: a form whose structure, fonts or page content must be decoded from JBIG2 raises PDFError, while scanned JBIG2 images are kept as they are."
     - "A hybrid form's XFA copy is dropped, so readers show the filled AcroForm values. XFA-only forms are not supported."
 
 feature docutemplate.fill_many:
@@ -170,6 +177,7 @@ feature docutemplate.cli:
   uses: command, fill_form, inspect_fields, value_source
   promises:
     - "inspect prints JSON to stdout."
+    - "Control and other unprintable characters from a form are escaped in the output and in error messages, so a form cannot drive the terminal."
     - "fill takes a JSON object or one CSV row (UTF-8, BOM allowed); --row is 1-based, excludes the header and defaults to the first row."
     - "Docutemplate, file and value errors go to stderr with exit code 2, and the output PDF is written only after filling succeeds."
 

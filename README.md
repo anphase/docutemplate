@@ -121,7 +121,8 @@ create cryptographic signatures.
 Pushbutton fields (`/FT /Btn` with the pushbutton flag) are treated as image
 fields. Ordinary AcroForm pushbuttons and PyPDFForm image fields both support
 stamping; no special JavaScript action or PyPDFForm marker is required. The
-image is drawn into the button's rectangle and the stamped button is removed.
+image is drawn into the button's rectangle and the stamped button is removed;
+links and other fields on the page stay.
 Give each image button a tooltip template or supply its image by field name.
 
 ### Errors and template behavior
@@ -138,9 +139,8 @@ Catch `docutemplate.DocutemplateError` for document/template/value errors,
 for PDF parsing/filling errors. File access errors remain `OSError` subclasses.
 AcroForm PDFs are supported; encrypted PDFs must be decrypted first. XFA-only forms are
 not supported. docutemplate does not start Ghostscript or `jbig2dec`, so a form that
-needs JBIG2 decoding raises `PDFError`; scanned JBIG2 images are kept as they are. The
-exception is a program that sets pypdf's deprecated `filters.JBIG2DEC_BINARY`, which
-turns `jbig2dec` back on. Use trusted data objects; sandboxing restricts template access
+needs JBIG2 decoding raises `PDFError`; scanned JBIG2 images are kept as they are.
+Use trusted data objects; sandboxing restricts template access
 but does not impose resource limits on template evaluation. A tooltip such as `{{
 9**9**9 }}` or two nested loops runs until the process is stopped, so when the PDFs come
 from people you do not trust, call `fill`, `fill_many` and `schema` in a worker process
@@ -162,7 +162,9 @@ first row as column names and selects the first data row by default. `--row N`
 is **1-based**, excluding the header. CSV values stay strings; use Jinja filters
 such as `int` or `float` when needed. UTF-8 input, including a UTF-8 BOM, is
 supported. JSON and CSV are the supported input formats. Errors go to stderr
-with exit code 2; PDF output is written only after filling succeeds.
+with exit code 2; PDF output is written only after filling succeeds. Control characters
+from a form are printed as escapes such as `\u001b`, so a form cannot send commands to
+your terminal.
 
 ## Development
 

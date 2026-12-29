@@ -13,11 +13,13 @@ from jinja2.sandbox import ImmutableSandboxedEnvironment, SandboxedEnvironment
 from pypdf import PdfReader, PdfWriter, apply_configuration
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
 from PyPDFForm import PdfWrapper
+from PyPDFForm.image import get_draw_image_resolutions, get_image_dimensions
 from PyPDFForm.middleware.checkbox import Checkbox
 from PyPDFForm.middleware.image import Image
 from PyPDFForm.middleware.radio import Radio
 from PyPDFForm.middleware.signature import Signature
 from PyPDFForm.middleware.text import Text
+from PyPDFForm.watermark import create_watermarks_and_draw
 
 from .errors import DocutemplateError, FieldError, PDFError
 
@@ -31,9 +33,7 @@ _IMAGE_FORMATS = ("PNG", "JPEG", "GIF", "BMP", "TIFF", "WEBP", "PPM", "JPEG2000"
 
 # pypdf decodes JBIG2 streams by running the external jbig2dec program, and a
 # crafted PDF can use one anywhere, even for its own structure. Scanned images
-# are copied without decoding, so forms that hold them still fill. A host that
-# sets pypdf's deprecated filters.JBIG2DEC_BINARY still gets that program: turning
-# off pypdf's legacy handling would also drop any size limits the host set there.
+# are copied without decoding, so forms that hold them still fill.
 _in_process = apply_configuration(jbig2dec_binary=None)
 
 
@@ -189,15 +189,55 @@ def inspect(template_pdf: PdfSource) -> list[FieldInfo]:
     return _inspect(_source_bytes(template_pdf))
 
 
+def _detach(widget: Any) -> None:
+    """Take a widget out of the field tree, with any parents it leaves empty."""
+    while "/Parent" in widget:
+        parent = widget["/Parent"].get_object()
+        kids = parent.get("/Kids", [])
+        rest = ArrayObject(ref for ref in kids if ref.get_object() is not widget)
+        parent[NameObject("/Kids")] = rest
+        if rest or not kids:  # a crafted /Parent cycle ends at a field already emptied
+            break
+        widget = parent
+
+
+def _stamp(writer: PdfWriter, content: bytes, images: Mapping[str, bytes]) -> None:
+    """Draw each image in its widgets' rectangles and remove those widgets.
+
+    PyPDFForm 3.5 can only merge onto a reader's pages, which pypdf 7 refuses.
+    """
+    for number, page in enumerate(writer.pages, 1):
+        drawings = []
+        kept = ArrayObject()
+        for ref in page.get("/Annots", []):
+            widget = ref.get_object()
+            name, inherited, _ = _ancestry(widget)
+            if widget.get("/Subtype") != "/Widget" or name not in images:
+                kept.append(ref)
+                continue
+            stream = images[name]
+            x, y, width, height = get_draw_image_resolutions(
+                widget, inherited.get("/FT") == "/Sig", *get_image_dimensions(stream)
+            )
+            _detach(widget)
+            drawings.append({"stream": stream, "x": x, "y": y, "width": width, "height": height})
+        if drawings:
+            page[NameObject("/Annots")] = kept
+            overlay = create_watermarks_and_draw(content, number, "image", drawings)[number - 1]
+            page.merge_page(PdfReader(BytesIO(overlay)).pages[0])
+
+
 def _finalize(
     content: bytes,
     choice_values: Mapping[str, str],
     button_values: Mapping[str, bool | str],
+    images: Mapping[str, bytes],
     *,
     flatten: bool,
 ) -> bytes:
     """Generate visible appearances with PyPDFForm's pure Python PDF backend."""
     writer = PdfWriter(clone_from=PdfReader(BytesIO(content)))
+    _stamp(writer, content, images)
     roots = []
     for page in writer.pages:
         for ref in page.get("/Annots", []):
@@ -228,7 +268,7 @@ def _finalize(
                     options = inherited.get("/Opt", [])
                     if value not in _field_info(name, inherited)["options"]:
                         field[NameObject("/Opt")] = ArrayObject([*options, TextStringObject(value)])
-    if roots:
+    if roots or images:  # stamping may leave a form with no fields
         acroform = writer.root_object.setdefault(
             NameObject("/AcroForm"), DictionaryObject()
         ).get_object()
@@ -487,6 +527,7 @@ def _fill(
     values: dict[str, Any] = {}
     choice_values: dict[str, str] = {}
     button_values: dict[str, bool | str] = {}
+    images: dict[str, bytes] = {}
     for info in fields:
         name = info["name"]
         source = info["template"]
@@ -503,6 +544,8 @@ def _fill(
                 choice_values[name] = str(value)
             if info["type"] in {"checkbox", "radio"}:
                 button_values[name] = value if isinstance(value, bool) else str(value)
+            if isinstance(value, bytes):
+                images[name] = value
             if value is not None:
                 values[name] = value
         except Exception as exc:
@@ -512,19 +555,17 @@ def _fill(
     try:
         form = PdfWrapper(_prepare(content), use_full_widget_name=True)
         _set_widget_types(form, fields)
-        # Validate assignments separately, then fill once: image stamping may
-        # remove all image widgets, so sequential fills would lose later images.
         for name, value in values.items():
             try:
                 # PyPDFForm's choice middleware uses display labels. Let its
                 # pypdf backend set export values while preserving /Opt pairs.
-                form.widgets[name].value = (
-                    None if name in choice_values or name in button_values else value
-                )
+                # Buttons and images are also left to _finalize.
+                deferred = name in choice_values or name in button_values or name in images
+                form.widgets[name].value = None if deferred else value
             except Exception as exc:
                 raise FieldError(name, f"cannot fill value: {exc}") from exc
         form.fill({})
-        return _finalize(bytes(form.read()), choice_values, button_values, flatten=flatten)
+        return _finalize(bytes(form.read()), choice_values, button_values, images, flatten=flatten)
     except FieldError:
         raise
     except Exception as exc:

@@ -16,15 +16,20 @@ All notable changes to this project are documented here, in the
 - Internal architecture notes (`docs/internal/`) from the repository. (2026-11-12)
 
 ### Fixed
-- Pin `pypdf<7`: a fresh install resolved pypdf 7, which broke image and signature stamping.
+- Image and signature stamping works with pypdf 7. Stamping an image now removes only the fields
+  it fills: links and unfilled image fields used to disappear from the form too. (2026-12-30)
 - Filling a hybrid XFA/AcroForm PDF (such as IRS forms) now removes the XFA data, so Acrobat
   shows the filled values instead of the stale XFA copy. (2026-11-09)
 
 ### Security
+- Require pypdf 7.4.2 or later. Older versions can use large amounts of memory and time on a small
+  form with an oversized font character map (CVE-2026-150312); such a form now raises `PDFError`.
+  (2026-12-30)
+- The command line escapes control characters that come from a form, so a crafted form cannot send
+  commands to the terminal through `inspect` output or an error message. (2026-12-30)
 - Reading or filling a form no longer starts the external `jbig2dec` program, which pypdf runs
   when it is installed and a PDF holds JBIG2 data it must decode. Such a form now raises
-  `PDFError`; a form that only contains JBIG2 scans still fills. Setting pypdf's deprecated
-  `filters.JBIG2DEC_BINARY` turns the program back on. (2026-12-23)
+  `PDFError`; a form that only contains JBIG2 scans still fills. (2026-12-23)
 - A form could present a text field that PyPDFForm treats as an image field, and so embed any
   image file named in its tooltip in the output. Such a field is now filled as text. (2026-12-23)
 - Accept only PNG, JPEG, GIF, BMP, TIFF, WebP, PPM, JPEG 2000 and AVIF images. Pillow draws EPS

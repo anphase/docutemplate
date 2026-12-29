@@ -14,8 +14,9 @@ def test_dependency_floors_exclude_releases_with_known_advisories():
         )
         for requirement in project["dependencies"]
     }
-    # Crafted-PDF and crafted-image denial of service fixes (OSV, 2026-11-11).
-    assert floors["pypdf"] >= (6, 21, 4)
+    # Crafted-PDF and crafted-image denial of service fixes (OSV, 2026-12-30).
+    # CVE-2026-150312 is only fixed in pypdf 7; later 7.x releases tightened more limits.
+    assert floors["pypdf"] >= (7, 4, 2)
     # PyPDFForm always installs Pillow, so its floor is a core requirement.
     assert floors["Pillow"] >= (13,)
     # Sandbox escape fixes.

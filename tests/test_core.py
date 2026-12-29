@@ -6,6 +6,7 @@ import pytest
 from pypdf import PdfReader, PdfWriter, apply_configuration
 from pypdf.generic import (
     ArrayObject,
+    DecodedStreamObject,
     DictionaryObject,
     NameObject,
     NumberObject,
@@ -1037,3 +1038,136 @@ def test_form_with_a_jbig2_scan_still_fills(commands, flatten):
     scans = [ref.get_object() for ref in resources.values()]
     assert b"scan" in [item._data for item in scans if item.get("/Filter") == "/JBIG2Decode"]
     assert commands == []
+
+
+def test_oversized_font_character_map_is_refused(make_pdf, data):
+    # CVE-2026-150312: a few kilobytes of PDF unpack to a character map that older
+    # pypdf releases split into millions of parts while drawing the field's text.
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(make_pdf())))
+    stream = DecodedStreamObject()
+    stream.set_data(b"<" * 300_000)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+            NameObject("/ToUnicode"): writer._add_object(stream.flate_encode()),
+        }
+    )
+    form = writer.root_object["/AcroForm"].get_object()
+    form[NameObject("/DR")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/Big"): writer._add_object(font)})}
+    )
+    widget = writer.pages[0]["/Annots"][0].get_object()
+    widget[NameObject("/DA")] = TextStringObject("/Big 12 Tf 0 g")
+    with pytest.raises(PDFError, match="ToUnicode"):
+        fill(pdf_bytes(writer), data)
+
+
+@pytest.mark.parametrize("flatten", [False, True])
+def test_stamping_keeps_links_and_unfilled_image_fields(flatten):
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(image_form())))
+    link = DictionaryObject(
+        {
+            NameObject("/Subtype"): NameObject("/Link"),
+            NameObject("/Rect"): ArrayObject(map(NumberObject, [50, 100, 150, 120])),
+            NameObject("/T"): TextStringObject("photo"),  # an author, not a field name
+        }
+    )
+    writer.pages[0]["/Annots"].append(writer._add_object(link))
+    result = fill(pdf_bytes(writer), {"picture": png(), "signing": None}, flatten=flatten)
+    page = PdfReader(BytesIO(result)).pages[0]
+    assert len(page.images) == 1
+    kept = [ref.get_object() for ref in page["/Annots"]]
+    assert [item["/Subtype"] for item in kept if item["/Subtype"] == "/Link"] == ["/Link"]
+    widgets = [item["/T"] for item in kept if item["/Subtype"] == "/Widget"]
+    assert "photo" not in [field["name"] for field in inspect(result)]
+    assert widgets == ([] if flatten else ["signature"])
+
+
+def test_images_are_stamped_on_their_own_page_and_place():
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.append(PdfReader(BytesIO(image_form())))
+    result = fill(pdf_bytes(writer), {"picture": png(), "signing": png()})
+    first, second = PdfReader(BytesIO(result)).pages
+    assert not first.images
+    drawn = second.get_contents().get_data()
+    # The photo fills its 100 x 80 box; the 12 x 8 signature keeps its proportions.
+    assert b"100 0 0 80 50 500 cm" in drawn
+    assert b"75 0 0 50 62.5 300 cm" in drawn
+
+
+def nested_image_form(*nested):
+    """Move the named fields under one parent, "group", which holds the signature type."""
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(image_form())))
+    refs = {ref.get_object()["/T"]: ref for ref in writer.pages[0]["/Annots"]}
+    kids = [refs[name] for name in nested]
+    group = DictionaryObject(
+        {
+            NameObject("/T"): TextStringObject("group"),
+            NameObject("/FT"): NameObject("/Sig"),
+            NameObject("/Kids"): ArrayObject(kids),
+        }
+    )
+    parent = writer._add_object(group)
+    for kid in kids:
+        kid.get_object()[NameObject("/Parent")] = parent
+    refs["signature"].get_object().pop("/FT")
+    others = [ref for name, ref in refs.items() if name not in nested]
+    writer.root_object[NameObject("/AcroForm")] = DictionaryObject(
+        {NameObject("/Fields"): ArrayObject([parent, *others])}
+    )
+    return pdf_bytes(writer)
+
+
+def test_stamped_fields_leave_the_form():
+    both = nested_image_form("photo", "signature")
+    result = fill(both, {"picture": None, "signing": png()})
+    assert [field["name"] for field in inspect(result)] == ["group.photo"]
+    # The signature inherits its type, so its image still keeps its proportions.
+    drawn = PdfReader(BytesIO(result)).pages[0].get_contents().get_data()
+    assert b"75 0 0 50 62.5 300 cm" in drawn
+    for pdf in [both, nested_image_form("signature"), image_form()]:
+        assert inspect(fill(pdf, {"picture": png(), "signing": png()})) == []
+
+
+def test_detach_removes_only_emptied_parents():
+    def node(*kids):
+        return DictionaryObject({NameObject("/Kids"): ArrayObject(kids)})
+
+    first, second, other = node(), node(), node()
+    group = node(first, second)
+    top = node(group, other)
+    for child, parent in [(first, group), (second, group), (group, top), (other, top)]:
+        child[NameObject("/Parent")] = parent
+    core._detach(first)
+    assert [kid is second for kid in group["/Kids"]] == [True]
+    assert len(top["/Kids"]) == 2
+    core._detach(second)
+    assert [kid is other for kid in top["/Kids"]] == [True]
+
+
+def test_detach_stops_on_a_parent_cycle():
+    widget = DictionaryObject()
+    widget[NameObject("/Parent")] = widget
+    widget[NameObject("/Kids")] = ArrayObject([widget])
+    faulthandler.dump_traceback_later(10, exit=True)
+    try:
+        core._detach(widget)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+    assert widget["/Kids"] == []
+
+
+def test_signature_type_on_a_parent_keeps_the_image_proportions():
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(image_form())))
+    ref = writer.pages[0]["/Annots"][1]
+    widget = ref.get_object()
+    parent = DictionaryObject({NameObject("/Kids"): ArrayObject([ref])})
+    for key in ("/T", "/TU", "/FT"):
+        parent[NameObject(key)] = widget.pop(key)
+    widget[NameObject("/Parent")] = writer._add_object(parent)
+    result = fill(pdf_bytes(writer), {"picture": None, "signing": png()})
+    drawn = PdfReader(BytesIO(result)).pages[0].get_contents().get_data()
+    assert b"75 0 0 50 62.5 300 cm" in drawn

@@ -38,5 +38,6 @@ Both are hybrid XFA/AcroForm files from Adobe LiveCycle with deeply nested names
 
 ## Dependency note
 
-`pypdf` 7 removed an API PyPDFForm 3.5 uses for image stamping, so image and signature
-fields failed with a fresh install. `pypdf` is now declared directly as `>=5,<7`.
+PyPDFForm 3.5 stamps images through an API that `pypdf` 7 removed, so docutemplate draws
+images onto the page itself. `pypdf` is declared directly as `>=7.4.2,<8`: older releases
+have known denial-of-service problems with crafted PDFs.
