@@ -219,6 +219,15 @@ def _unshare(writer: PdfWriter, page: Any) -> None:
     page[NameObject("/Resources")] = resources
 
 
+def _unshare_drawn(writer: PdfWriter, images: Mapping[str, bytes], *, flatten: bool) -> None:
+    """Unshare each page that stamping or flattening will draw on, before anything is drawn."""
+    for page in writer.pages:
+        annotations = (ref.get_object() for ref in page.get("/Annots", []))
+        widgets = [item for item in annotations if item.get("/Subtype") == "/Widget"]
+        if widgets and (flatten or any(_ancestry(item)[0] in images for item in widgets)):
+            _unshare(writer, page)
+
+
 def _stamp(writer: PdfWriter, content: bytes, images: Mapping[str, bytes]) -> None:
     """Draw each image in its widgets' rectangles and remove those widgets.
 
@@ -255,11 +264,7 @@ def _finalize(
 ) -> bytes:
     """Generate visible appearances with PyPDFForm's pure Python PDF backend."""
     writer = PdfWriter(clone_from=PdfReader(BytesIO(content)))
-    for page in writer.pages:  # before anything is drawn on a page
-        annotations = (ref.get_object() for ref in page.get("/Annots", []))
-        widgets = [item for item in annotations if item.get("/Subtype") == "/Widget"]
-        if widgets and (flatten or any(_ancestry(item)[0] in images for item in widgets)):
-            _unshare(writer, page)
+    _unshare_drawn(writer, images, flatten=flatten)
     _stamp(writer, content, images)
     roots = []
     for page in writer.pages:

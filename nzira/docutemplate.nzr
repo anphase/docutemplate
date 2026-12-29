@@ -81,6 +81,7 @@ fn value_source(field: Field) -> ValueSource:
 # --- Tasks bound to the code (nzira.json maps "docutemplate" to src/docutemplate)
 
 # 2026-12-30: same signature and outcomes; images are now drawn on the page by docutemplate itself.
+# 2026-12-30: no change in meaning; the page unsharing step moved into a function of its own.
 task fill_pdf(form: Form, data: Data, flatten: Bool, strict: Bool) -> Filled:
   handler: py("docutemplate.core.fill")
 

@@ -16,6 +16,8 @@ All notable changes to this project are documented here, in the
 - Internal architecture notes (`docs/internal/`) from the repository. (2026-11-12)
 
 ### Fixed
+- `scripts/check.sh` and `scripts/ci-local.sh` run in a fresh checkout with no `.venv`: uv, when
+  installed, supplies the locked environment. (2026-12-30)
 - Image and signature stamping works with pypdf 7. Stamping an image now removes only the fields
   it fills: links and unfilled image fields used to disappear from the form too. (2026-12-30)
 - Filling a hybrid XFA/AcroForm PDF (such as IRS forms) now removes the XFA data, so Acrobat

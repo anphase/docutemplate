@@ -174,7 +174,9 @@ python3 -m venv .venv
 scripts/check.sh
 ```
 
-The check script uses `.venv` when present and runs Ruff lint/format checks,
+The check script uses `.venv` when present. Without one, and with no virtual environment
+active, it uses [uv](https://docs.astral.sh/uv/), if installed, to run in a temporary
+environment built from `uv.lock`. It runs Ruff lint/format checks,
 strict mypy on the package, and pytest with a 98% branch-coverage threshold.
 `scripts/ci-local.sh` runs the same plus the cyclomatic-complexity ceiling; the
 baselines and ratchet rules are in `docs/quality/baseline.md`.
