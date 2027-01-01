@@ -13,6 +13,9 @@ pip install docutemplate
 pip install 'docutemplate[images]'
 ```
 
+docutemplate installs Pillow by default, so the first command supports image and
+signature fields; `docutemplate[images]` installs the same packages.
+
 ## A 10-line example
 
 Create a fillable `application.pdf` with `{{ customer.name }}` in the name field's
@@ -118,6 +121,11 @@ PPM, JPEG 2000 or AVIF; other formats, including EPS, raise `FieldError`. A blan
 `None` image is skipped. Signature fields stamp a handwritten image; they do not
 create cryptographic signatures.
 
+Apart from the name of a top-level data key, docutemplate reads a path that a
+template renders only when the path equals a string or `Path` in your data, including
+one nested inside a dict, list or tuple. It raises `FieldError` for any other
+rendered path.
+
 Pushbutton fields (`/FT /Btn` with the pushbutton flag) are treated as image
 fields. Ordinary AcroForm pushbuttons and PyPDFForm image fields both support
 stamping; no special JavaScript action or PyPDFForm marker is required. The
@@ -145,6 +153,26 @@ but does not impose resource limits on template evaluation. A tooltip such as `{
 9**9**9 }}` or two nested loops runs until the process is stopped, so when the PDFs come
 from people you do not trust, call `fill`, `fill_many` and `schema` in a worker process
 with a time limit and a memory limit.
+
+### PDF security
+
+docutemplate treats PDF templates as untrusted and evaluates them against the
+data you pass. It blocks a template's access to attributes whose names start
+with an underscore, such as `__class__`, to methods that change a list or dict in
+your data, and to the attributes and methods of a `Path` in your data. docutemplate
+also detects circular parent references between fields and stops following them.
+
+docutemplate trusts the data you pass. It lets a template call other public
+methods of the objects in that data, so pass plain values such as strings,
+numbers, lists and dicts when you fill a form from someone else. docutemplate
+reads a string supplied for an image or signature field as a file path, unless
+the string names a key in your data. A template can also render any other string
+in your data into an image field. So when strings in your data come from your
+own users, make sure none of them names a file on your machine that the user
+must not see; passing images as bytes does not protect your other strings.
+
+docutemplate sets no time or memory limit on PDF parsing either, so the worker
+process described above should cover the whole fill.
 
 ## CLI
 
