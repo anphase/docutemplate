@@ -111,7 +111,7 @@ rows against it before calling `fill`.
 
 ### Images and handwritten signatures
 
-Install the `images` extra. Set the tooltip to a single expression such as
+Set the tooltip to a single expression such as
 `{{ signature_image }}` and pass `{"signature_image": Path("signature.png")}` or
 `{"signature_image": image_bytes}`. Single expressions retain the original path
 or bytes. More complex templates can render a path held in the data or the name
@@ -157,10 +157,11 @@ with a time limit and a memory limit.
 ### PDF security
 
 docutemplate treats PDF templates as untrusted and evaluates them against the
-data you pass. It blocks a template's access to attributes whose names start
-with an underscore, such as `__class__`, to methods that change a list or dict in
-your data, and to the attributes and methods of a `Path` in your data. docutemplate
-also detects circular parent references between fields and stops following them.
+data you pass. A template cannot read attributes whose names start with an
+underscore, such as `__class__`, or call methods that change a list or dict in
+your data. It cannot reach the attributes or methods of a `Path` in your data
+either. docutemplate also detects circular parent references between fields and
+stops following them.
 
 docutemplate trusts the data you pass. It lets a template call other public
 methods of the objects in that data, so pass plain values such as strings,
@@ -171,8 +172,8 @@ in your data into an image field. So when strings in your data come from your
 own users, make sure none of them names a file on your machine that the user
 must not see; passing images as bytes does not protect your other strings.
 
-docutemplate sets no time or memory limit on PDF parsing either, so the worker
-process described above should cover the whole fill.
+docutemplate sets no time or memory limit on PDF parsing, so run the whole fill
+in the worker process described above.
 
 ## CLI
 
